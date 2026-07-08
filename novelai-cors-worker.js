@@ -10,7 +10,7 @@
  *   4. 复制它的网址（形如 https://nai-proxy.你的名字.workers.dev）。
  *   5. 回游戏「设置 → 图·生图」：接口风格选「NovelAI 官方」，
  *      接口地址填这个 Worker 网址，密钥填你的 NovelAI 持久 token（NAI 官网
- *      账户设置里「Get Persistent API Token」获取），模型填 nai-diffusion-3。
+ *      账户设置里「Get Persistent API Token」获取），模型点选即可。
  *   6. 保存 → 测试生图。之后每幕自动出图（或点正文下「✦ 绘此幕」）。
  *
  * 说明：Worker 只做无状态转发，不存储、不记录你的 token 与图片；token 仅在转发那一刻
@@ -31,18 +31,26 @@ export default {
       return new Response('NovelAI proxy is running. Point the game here.', { headers: cors });
     }
     const url = new URL(request.url);
-    const target = UPSTREAM + url.pathname + url.search;   // 同路径转发，如 /ai/generate-image
-    const upstream = await fetch(target, {
-      method: 'POST',
-      headers: {
-        'authorization': request.headers.get('authorization') || '',
-        'content-type': request.headers.get('content-type') || 'application/json',
-        'accept': 'application/x-zip-compressed',
-      },
-      body: await request.arrayBuffer(),
-    });
-    const headers = new Headers(upstream.headers);
-    for (const [k, v] of Object.entries(cors)) headers.set(k, v);
-    return new Response(upstream.body, { status: upstream.status, headers });
+    try {
+      const upstream = await fetch(UPSTREAM + url.pathname + url.search, {
+        method: 'POST',
+        headers: {
+          'authorization': request.headers.get('authorization') || '',
+          'content-type': request.headers.get('content-type') || 'application/json',
+          'accept': 'application/x-zip-compressed',
+        },
+        body: await request.arrayBuffer(),
+      });
+      // 整体读入后以全新响应头返回：不再转发上游的 content-length / content-encoding，
+      // 避免与运行时解压后的实际字节数不符导致浏览器中断下载（表现为 Failed to fetch）。
+      const buf = await upstream.arrayBuffer();
+      return new Response(buf, {
+        status: upstream.status,
+        headers: { ...cors, 'content-type': upstream.headers.get('content-type') || 'application/octet-stream' },
+      });
+    } catch (e) {
+      // 任何转发异常也带 CORS 头返回，让游戏能读到真实错误而不是 Failed to fetch
+      return new Response('proxy error: ' + ((e && e.message) || String(e)), { status: 502, headers: cors });
+    }
   },
 };
